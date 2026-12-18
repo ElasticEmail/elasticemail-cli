@@ -43,10 +43,10 @@ export default class ContactsGet extends BaseCommand<typeof ContactsGet> {
     if (contact.Source) this.log(`Source:       ${contact.Source}`);
     if (contact.DateAdded) this.log(`Date added:   ${contact.DateAdded}`);
     if (contact.DateUpdated) this.log(`Date updated: ${contact.DateUpdated}`);
-    const custom = Object.entries(contact.CustomFields ?? {});
+    const custom = contact.CustomFields ?? [];
     if (custom.length > 0) {
       this.log('Custom fields:');
-      for (const [key, value] of custom) this.log(`  ${key}: ${value}`);
+      for (const field of custom) this.log(`  ${field.Name}: ${field.Value ?? ''}`);
     }
 
     return contact;

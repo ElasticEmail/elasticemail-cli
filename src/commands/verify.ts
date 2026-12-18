@@ -9,7 +9,7 @@ export default class Verify extends BaseCommand<typeof Verify> {
   static override summary = 'Verify a single email address (deliverability check).';
   static override description =
     'Runs Elastic Email verification on one address and reports the result ' +
-    '(ValidAddress, InvalidAddress, MailboxNotFound, Risky, Unknown, ...).';
+    '(Valid, Invalid, Risky, Unknown, ...).';
 
   static override examples = [
     '<%= config.bin %> verify jane@example.com',
@@ -44,7 +44,7 @@ export default class Verify extends BaseCommand<typeof Verify> {
     this.log(`Email:  ${result.Email ?? this.args.email}`);
     this.log(`Result: ${result.Result ?? 'unknown'}`);
     if (result.Reason) this.log(`Reason: ${result.Reason}`);
-    if (result.Suggested) this.log(`Did you mean: ${result.Suggested}`);
+    if (result.SuggestedSpelling) this.log(`Did you mean: ${result.SuggestedSpelling}`);
 
     return result;
   }

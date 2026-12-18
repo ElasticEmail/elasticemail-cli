@@ -45,17 +45,19 @@ export default class ListsCreate extends BaseCommand<typeof ListsCreate> {
     let list: ContactsList;
     try {
       const task = client.createList({
-        ListName: this.args.name,
+        Name: this.args.name,
         AllowUnsubscribe: this.flags['allow-unsubscribe'],
         ...(emails && emails.length > 0 ? { Emails: emails } : {}),
       });
-      list = this.interactive ? await withSpinner('Creating list…', task) : await task;
+      // v5 returns { List, Contacts: per-address outcomes }; return the list, as before.
+      const created = this.interactive ? await withSpinner('Creating list…', task) : await task;
+      list = created?.List ?? { Name: this.args.name };
     } catch (err) {
       this.fail(err);
     }
 
     if (!this.jsonEnabled()) {
-      this.log(`✓ Created list "${list.ListName ?? this.args.name}".`);
+      this.log(`✓ Created list "${list.Name ?? this.args.name}".`);
       if (emails && emails.length > 0) {
         this.log(`  Added ${emails.length} contact${emails.length === 1 ? '' : 's'}.`);
       }

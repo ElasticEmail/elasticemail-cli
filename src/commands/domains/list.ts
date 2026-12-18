@@ -39,9 +39,7 @@ export default class DomainsList extends BaseCommand<typeof DomainsList> {
 
     let domains: DomainDetail[];
     try {
-      // GET /domains has no server-side pagination; slice client-side so the
-      // flags behave like every other list command.
-      const task = client.listDomains().then((all) => all.slice(offset, offset + limit));
+      const task = client.listDomains({ limit, offset });
       domains = this.interactive ? await withSpinner('Loading domains…', task) : await task;
     } catch (err) {
       this.fail(err);
@@ -61,13 +59,13 @@ export default class DomainsList extends BaseCommand<typeof DomainsList> {
     this.log(`Sender domains (${domains.length}):`);
     this.log('');
     for (const line of renderTable(domains, [
-      { header: 'Domain', value: (d) => d.Domain },
-      { header: 'SPF', value: (d) => mark(d.Spf) },
-      { header: 'DKIM', value: (d) => mark(d.Dkim) },
-      { header: 'MX', value: (d) => mark(d.MX) },
-      { header: 'DMARC', value: (d) => mark(d.DMARC) },
-      { header: 'Tracking', value: (d) => d.TrackingStatus },
-      { header: 'Default', value: (d) => (d.DefaultDomain ? '✓' : '') },
+      { header: 'Domain', value: (d) => d.Name },
+      { header: 'SPF', value: (d) => mark(d.Dns?.Spf) },
+      { header: 'DKIM', value: (d) => mark(d.Dns?.Dkim) },
+      { header: 'MX', value: (d) => mark(d.Dns?.Mx) },
+      { header: 'DMARC', value: (d) => mark(d.Dns?.Dmarc) },
+      { header: 'Tracking', value: (d) => d.Tracking?.Status },
+      { header: 'Default', value: (d) => (d.IsDefault ? '✓' : '') },
     ])) {
       this.log(line);
     }

@@ -159,7 +159,7 @@ export abstract class BaseCommand<T extends typeof Command> extends Command {
     process.once('SIGTERM', handler(ExitCode.Terminated, 'Terminated (SIGTERM).'));
   }
 
-  /** `--json` error body: `{ error: { code, exitCode, message } }`, secrets masked. */
+  /** `--json` error body: `{ error: { code, exitCode, message, apiCode? } }`, secrets masked. */
   protected override toErrorJson(err: unknown): ErrorPayload {
     return toErrorPayload(err, [process.env[API_KEY_ENV_VAR], apiKeyFromArgv(this.argv)]);
   }
@@ -167,7 +167,15 @@ export abstract class BaseCommand<T extends typeof Command> extends Command {
   /** Maps an unknown error to a clean message + exit code. Never leaks the key. */
   protected fail(err: unknown): never {
     if (err instanceof ApiError) {
-      this.error(formatApiError(err), { exit: ExitCode.ApiError });
+      try {
+        this.error(formatApiError(err), { exit: ExitCode.ApiError });
+      } catch (cliError) {
+        // Carry the API v5 problem code into the --json error body (apiCode).
+        if (err.code && cliError && typeof cliError === 'object') {
+          Object.assign(cliError, { apiCode: err.code });
+        }
+        throw cliError;
+      }
     }
     this.error(formatApiError(err), { exit: ExitCode.General });
   }

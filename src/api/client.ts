@@ -1,11 +1,12 @@
-import axios, { type AxiosInstance } from 'axios';
+import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios';
 import { toApiError } from './errors.js';
 import type {
   AccountInfo,
   AccountStatistics,
+  Api5Envelope,
   Campaign,
   Contact,
-  ContactsQueryParams,
+  ContactAddition,
   ContactPayload,
   ContactsList,
   DomainDetail,
@@ -14,6 +15,7 @@ import type {
   EmailSendResult,
   EmailStatusOptions,
   EmailValidationResult,
+  ListContactChanges,
   ListEventsParams,
   ListPayload,
   ListSuppressionsParams,
@@ -29,8 +31,15 @@ import type {
   TemplatePayload,
 } from './types.js';
 
-export const DEFAULT_BASE_URL = 'https://api.elasticemail.com/v4';
-const API_KEY_HEADER = 'X-ElasticEmail-ApiKey';
+export const DEFAULT_BASE_URL = 'https://api.elasticemail.com/v5';
+/**
+ * Undocumented override of the API base URL, for testing the CLI against a
+ * local mock server. Not part of the public contract.
+ */
+const BASE_URL_ENV_VAR = 'ELASTIC_EMAIL_API_URL';
+const API_KEY_HEADER = 'X-Auth-Token';
+/** Header the legacy v3 API accepts; only used by getAccount(). */
+const V3_API_KEY_HEADER = 'X-ElasticEmail-ApiKey';
 
 export interface ElasticEmailClientOptions {
   apiKey: string;
@@ -39,7 +48,19 @@ export interface ElasticEmailClientOptions {
 }
 
 /**
- * Thin, typed wrapper over the Elastic Email REST API v4 using axios.
+ * Returns the `data` of a v5 success envelope
+ * (`{ state, data, blockers, next_steps, agent_notes, locale, meta, page? }`).
+ * A body that is not an envelope is returned as is.
+ */
+export function unwrapEnvelope<T>(body: unknown): T | undefined {
+  if (body && typeof body === 'object' && !Array.isArray(body) && 'data' in body) {
+    return (body as Api5Envelope<T>).data ?? undefined;
+  }
+  return (body ?? undefined) as T | undefined;
+}
+
+/**
+ * Thin, typed wrapper over the Elastic Email REST API v5 using axios.
  *
  * We use axios directly (rather than the generated `@elasticemail/elasticemail-client`)
  * for full control over error normalization and to guarantee that the API key
@@ -47,13 +68,16 @@ export interface ElasticEmailClientOptions {
  */
 export class ElasticEmailClient {
   private readonly http: AxiosInstance;
-  /** v3 base, derived from the v4 base — only used by getAccount(). */
+  private readonly apiKey: string;
+  /** v3 base, derived from the v5 base — only used by getAccount(). */
   private readonly v3BaseUrl: string;
 
   constructor(options: ElasticEmailClientOptions) {
-    this.v3BaseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/v4\/?$/, '/v3');
+    const baseUrl = options.baseUrl ?? process.env[BASE_URL_ENV_VAR] ?? DEFAULT_BASE_URL;
+    this.apiKey = options.apiKey;
+    this.v3BaseUrl = baseUrl.replace(/\/v5\/?$/, '/v3');
     this.http = axios.create({
-      baseURL: options.baseUrl ?? DEFAULT_BASE_URL,
+      baseURL: baseUrl,
       timeout: options.timeoutMs ?? 30_000,
       headers: {
         [API_KEY_HEADER]: options.apiKey,
@@ -63,45 +87,68 @@ export class ElasticEmailClient {
     });
   }
 
-  /** Sends a transactional email. POST /emails/transactional */
-  async sendTransactional(data: EmailMessageData): Promise<EmailSendResult> {
+  /** Performs a request and returns the envelope's `data`. Errors become ApiError. */
+  private async call<T>(config: AxiosRequestConfig): Promise<T | undefined> {
     try {
-      const res = await this.http.post<EmailSendResult>('/emails/transactional', data);
-      return res.data ?? {};
+      const res = await this.http.request<unknown>(config);
+      return unwrapEnvelope<T>(res.data);
     } catch (err) {
       throw toApiError(err);
     }
+  }
+
+  private async callList<T>(config: AxiosRequestConfig): Promise<T[]> {
+    const data = await this.call<T[]>(config);
+    return Array.isArray(data) ? data : [];
+  }
+
+  /** Sends a transactional email. POST /emails/transactional */
+  async sendTransactional(data: EmailMessageData): Promise<EmailSendResult> {
+    return (
+      (await this.call<EmailSendResult>({
+        method: 'POST',
+        url: '/emails/transactional',
+        data,
+      })) ?? {}
+    );
   }
 
   /** Lists templates. GET /templates */
   async listTemplates(params: ListTemplatesParams = {}): Promise<Template[]> {
-    try {
-      const res = await this.http.get<Template[]>('/templates', {
-        params: {
-          limit: params.limit,
-          offset: params.offset,
-          // scopeType is a REQUIRED query param on this endpoint — omitting it
-          // yields HTTP 400.
-          scopeType: params.scopeType ?? 'Personal',
-          templateTypes: params.templateTypes,
-        },
-        // Arrays serialize as repeated params (templateTypes=A&templateTypes=B).
-        paramsSerializer: { indexes: null },
-      });
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return this.callList<Template>({
+      method: 'GET',
+      url: '/templates',
+      params: {
+        limit: params.limit,
+        offset: params.offset,
+        // v5 lists both scopes when scopeType is omitted; the CLI keeps its
+        // v4 behaviour of listing Personal templates unless asked otherwise.
+        scopeType: params.scopeType ?? 'Personal',
+        templateTypes: params.templateTypes,
+      },
+      // Arrays serialize as repeated params (templateTypes=A&templateTypes=B).
+      paramsSerializer: { indexes: null },
+    });
   }
 
   /**
    * Loads basic account information. This is the one v3 call in the CLI —
-   * API v4 has no account endpoint. Absolute URL bypasses the v4 baseURL;
-   * the same X-ElasticEmail-ApiKey header authenticates v3.
+   * API v5 (like v4) has no account endpoint. The v3 base is derived from the
+   * v5 base (`/v5` -> `/v3`), and v3 does not accept v5's X-Auth-Token, so
+   * this request alone sends the key in the X-ElasticEmail-ApiKey header.
+   * The v3 body is not a v5 envelope, so it is returned as is.
    */
   async getAccount(): Promise<AccountInfo> {
     try {
-      const res = await this.http.get<AccountInfo>(`${this.v3BaseUrl}/account`);
+      const res = await this.http.get<AccountInfo>(`${this.v3BaseUrl}/account`, {
+        transformRequest: [
+          (data, headers) => {
+            headers.delete(API_KEY_HEADER);
+            headers.set(V3_API_KEY_HEADER, this.apiKey);
+            return data;
+          },
+        ],
+      });
       return res.data ?? {};
     } catch (err) {
       throw toApiError(err);
@@ -110,269 +157,215 @@ export class ElasticEmailClient {
 
   /** Loads aggregate sending statistics. GET /statistics */
   async getStatistics(params: StatisticsParams): Promise<AccountStatistics> {
-    try {
-      const res = await this.http.get<AccountStatistics>('/statistics', {
+    return (
+      (await this.call<AccountStatistics>({
+        method: 'GET',
+        url: '/statistics',
         params: { from: params.from, to: params.to },
-      });
-      return res.data ?? {};
-    } catch (err) {
-      throw toApiError(err);
-    }
+      })) ?? {}
+    );
   }
 
-  /** Loads the delivery status of a send job. GET /emails/{transactionid}/status */
+  /** Loads the delivery status of a send. GET /emails/{transactionId}/status */
   async getEmailStatus(
     transactionId: string,
     options: EmailStatusOptions = {},
   ): Promise<EmailJobStatus> {
-    try {
-      const res = await this.http.get<EmailJobStatus>(
-        `/emails/${encodeURIComponent(transactionId)}/status`,
-        { params: options },
-      );
-      return res.data ?? {};
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return (
+      (await this.call<EmailJobStatus>({
+        method: 'GET',
+        url: `/emails/${encodeURIComponent(transactionId)}/status`,
+        params: {
+          includeRecipients: options.includeRecipients || undefined,
+          includeMessageIds: options.includeMessageIds || undefined,
+        },
+      })) ?? {}
+    );
   }
 
   /**
-   * Lists contacts. GET /contacts. Pass `rule` (a segment's Rule expression)
-   * to list the contacts of a segment — v4 has no /segments/{name}/contacts
-   * endpoint, but /contacts accepts the same rule filter.
+   * Lists contacts. GET /contacts. API v5 has no rule filter here, so a
+   * segment's contacts cannot be listed (see `segments contacts`).
    */
-  async listContacts(params: ContactsQueryParams = {}): Promise<Contact[]> {
-    try {
-      const res = await this.http.get<Contact[]>('/contacts', { params });
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+  async listContacts(params: PaginationParams = {}): Promise<Contact[]> {
+    return this.callList<Contact>({ method: 'GET', url: '/contacts', params });
   }
 
-  /** Loads a single segment (name + rule). GET /segments/{name} */
+  /** Loads a single segment (name + rule). GET /segments/{segmentName} */
   async getSegment(name: string): Promise<Segment> {
-    try {
-      const res = await this.http.get<Segment>(`/segments/${encodeURIComponent(name)}`);
-      return res.data;
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return (await this.call<Segment>({
+      method: 'GET',
+      url: `/segments/${encodeURIComponent(name)}`,
+    })) as Segment;
   }
 
   /** Loads a single contact. GET /contacts/{email} */
   async getContact(email: string): Promise<Contact> {
-    try {
-      const res = await this.http.get<Contact>(`/contacts/${encodeURIComponent(email)}`);
-      return res.data;
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return (await this.call<Contact>({
+      method: 'GET',
+      url: `/contacts/${encodeURIComponent(email)}`,
+    })) as Contact;
   }
 
-  /** Adds contacts, optionally subscribing them to lists. POST /contacts */
-  async addContacts(contacts: ContactPayload[], listNames?: string[]): Promise<Contact[]> {
-    try {
-      const res = await this.http.post<Contact[]>('/contacts', contacts, {
-        params: listNames && listNames.length > 0 ? { listnames: listNames } : undefined,
-        paramsSerializer: { indexes: null },
-      });
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+  /**
+   * Adds (or updates) contacts, optionally adding them to lists.
+   * POST /contacts with body `{ Contacts, ListNames }`.
+   */
+  async addContacts(contacts: ContactPayload[], listNames?: string[]): Promise<ContactAddition[]> {
+    const data = await this.call<{ Contacts?: ContactAddition[] }>({
+      method: 'POST',
+      url: '/contacts',
+      data: {
+        Contacts: contacts,
+        ...(listNames && listNames.length > 0 ? { ListNames: listNames } : {}),
+      },
+    });
+    return Array.isArray(data?.Contacts) ? data.Contacts : [];
   }
 
   /** Deletes a contact. DELETE /contacts/{email} */
   async deleteContact(email: string): Promise<void> {
-    try {
-      await this.http.delete(`/contacts/${encodeURIComponent(email)}`);
-    } catch (err) {
-      throw toApiError(err);
-    }
+    await this.call({ method: 'DELETE', url: `/contacts/${encodeURIComponent(email)}` });
   }
 
   /** Lists contact lists. GET /lists */
   async listLists(params: PaginationParams = {}): Promise<ContactsList[]> {
-    try {
-      const res = await this.http.get<ContactsList[]>('/lists', { params });
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return this.callList<ContactsList>({ method: 'GET', url: '/lists', params });
   }
 
-  /** Creates a contact list. POST /lists */
-  async createList(payload: ListPayload): Promise<ContactsList> {
-    try {
-      const res = await this.http.post<ContactsList>('/lists', payload);
-      return res.data;
-    } catch (err) {
-      throw toApiError(err);
-    }
+  /** Creates a contact list. POST /lists — returns the list and per-address outcomes. */
+  async createList(payload: ListPayload): Promise<ListContactChanges> {
+    return (await this.call<ListContactChanges>({
+      method: 'POST',
+      url: '/lists',
+      data: payload,
+    })) as ListContactChanges;
   }
 
-  /** Deletes a contact list. DELETE /lists/{name} */
+  /** Deletes a contact list. DELETE /lists/{listName} */
   async deleteList(name: string): Promise<void> {
-    try {
-      await this.http.delete(`/lists/${encodeURIComponent(name)}`);
-    } catch (err) {
-      throw toApiError(err);
-    }
+    await this.call({ method: 'DELETE', url: `/lists/${encodeURIComponent(name)}` });
   }
 
   /** Lists sender domains. GET /domains */
-  async listDomains(): Promise<DomainDetail[]> {
-    try {
-      const res = await this.http.get<DomainDetail[]>('/domains');
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+  async listDomains(params: PaginationParams = {}): Promise<DomainDetail[]> {
+    return this.callList<DomainDetail>({ method: 'GET', url: '/domains', params });
   }
 
   /** Loads a single domain with verification details. GET /domains/{domain} */
   async getDomain(domain: string): Promise<DomainDetail> {
-    try {
-      const res = await this.http.get<DomainDetail>(`/domains/${encodeURIComponent(domain)}`);
-      return res.data;
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return (await this.call<DomainDetail>({
+      method: 'GET',
+      url: `/domains/${encodeURIComponent(domain)}`,
+    })) as DomainDetail;
   }
 
   /** Lists suppressions, optionally narrowed to one type. GET /suppressions[/...] */
   async listSuppressions(params: ListSuppressionsParams = {}): Promise<Suppression[]> {
-    const path = params.type ? `/suppressions/${params.type}` : '/suppressions';
-    try {
-      const res = await this.http.get<Suppression[]>(path, {
-        params: {
-          limit: params.limit,
-          offset: params.offset,
-          // `search` is only supported by the typed sub-lists.
-          ...(params.type && params.search ? { search: params.search } : {}),
-        },
-      });
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+    const url = params.type ? `/suppressions/${params.type}` : '/suppressions';
+    return this.callList<Suppression>({
+      method: 'GET',
+      url,
+      params: {
+        limit: params.limit,
+        offset: params.offset,
+        // `search` is only supported by the typed sub-lists.
+        ...(params.type && params.search ? { search: params.search } : {}),
+      },
+    });
   }
 
-  /** Adds addresses to a suppression list. POST /suppressions/{type} */
+  /** Adds addresses to a suppression list. POST /suppressions/{type} with `{ Emails }` */
   async addSuppressions(type: SuppressionType, emails: string[]): Promise<Suppression[]> {
-    try {
-      const res = await this.http.post<Suppression[]>(`/suppressions/${type}`, emails);
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+    const data = await this.call<{ Items?: Suppression[] }>({
+      method: 'POST',
+      url: `/suppressions/${type}`,
+      data: { Emails: emails },
+    });
+    return Array.isArray(data?.Items) ? data.Items : [];
   }
 
-  /** Removes an address from suppressions. DELETE /suppressions/{email} */
-  async deleteSuppression(email: string): Promise<void> {
-    try {
-      await this.http.delete(`/suppressions/${encodeURIComponent(email)}`);
-    } catch (err) {
-      throw toApiError(err);
-    }
+  /**
+   * Removes an address from suppressions. DELETE /suppressions/{email}?humanApproved=true
+   *
+   * v5 refuses the removal (409 suppression_removal_requires_approval) unless
+   * humanApproved=true. Pass `humanApproved: true` only after a person has
+   * approved this removal; the API cannot verify it.
+   */
+  async deleteSuppression(email: string, options: { humanApproved: boolean }): Promise<void> {
+    await this.call({
+      method: 'DELETE',
+      url: `/suppressions/${encodeURIComponent(email)}`,
+      params: options.humanApproved ? { humanApproved: true } : undefined,
+    });
   }
 
   /** Lists delivery events. GET /events */
   async listEvents(params: ListEventsParams = {}): Promise<RecipientEvent[]> {
-    try {
-      const res = await this.http.get<RecipientEvent[]>('/events', { params });
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return this.callList<RecipientEvent>({ method: 'GET', url: '/events', params });
   }
 
   /** Lists segments. GET /segments */
   async listSegments(params: PaginationParams = {}): Promise<Segment[]> {
-    try {
-      const res = await this.http.get<Segment[]>('/segments', { params });
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return this.callList<Segment>({ method: 'GET', url: '/segments', params });
   }
 
-  /** Lists the contacts belonging to a list. GET /lists/{listname}/contacts */
+  /** Lists the contacts belonging to a list. GET /lists/{listName}/contacts */
   async getListContacts(listName: string, params: PaginationParams = {}): Promise<Contact[]> {
-    try {
-      const res = await this.http.get<Contact[]>(
-        `/lists/${encodeURIComponent(listName)}/contacts`,
-        { params },
-      );
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return this.callList<Contact>({
+      method: 'GET',
+      url: `/lists/${encodeURIComponent(listName)}/contacts`,
+      params,
+    });
   }
 
   /** Creates a template. POST /templates */
   async createTemplate(payload: TemplatePayload): Promise<TemplateDetail> {
-    try {
-      const res = await this.http.post<TemplateDetail>('/templates', payload);
-      return res.data;
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return (await this.call<TemplateDetail>({
+      method: 'POST',
+      url: '/templates',
+      data: payload,
+    })) as TemplateDetail;
   }
 
   /**
    * Creates a campaign. POST /campaigns. With Status 'Active' the campaign
-   * starts sending immediately — this is how v4 sends to a list/segment.
+   * starts sending immediately — this is how the CLI sends to a list/segment.
    */
   async createCampaign(campaign: Campaign): Promise<Campaign> {
-    try {
-      const res = await this.http.post<Campaign>('/campaigns', campaign);
-      return res.data;
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return (await this.call<Campaign>({
+      method: 'POST',
+      url: '/campaigns',
+      data: campaign,
+    })) as Campaign;
   }
 
-  /** Loads a single template with its body. GET /templates/{name} */
+  /** Loads a single template with its body. GET /templates/{templateName} */
   async getTemplate(name: string): Promise<TemplateDetail> {
-    try {
-      const res = await this.http.get<TemplateDetail>(`/templates/${encodeURIComponent(name)}`);
-      return res.data;
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return (await this.call<TemplateDetail>({
+      method: 'GET',
+      url: `/templates/${encodeURIComponent(name)}`,
+    })) as TemplateDetail;
   }
 
-  /** Deletes a template. DELETE /templates/{name} */
+  /** Deletes a template. DELETE /templates/{templateName} */
   async deleteTemplate(name: string): Promise<void> {
-    try {
-      await this.http.delete(`/templates/${encodeURIComponent(name)}`);
-    } catch (err) {
-      throw toApiError(err);
-    }
+    await this.call({ method: 'DELETE', url: `/templates/${encodeURIComponent(name)}` });
   }
 
   /** Lists past single-email verification results. GET /verifications */
   async listVerifications(params: PaginationParams = {}): Promise<EmailValidationResult[]> {
-    try {
-      const res = await this.http.get<EmailValidationResult[]>('/verifications', { params });
-      return Array.isArray(res.data) ? res.data : [];
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return this.callList<EmailValidationResult>({ method: 'GET', url: '/verifications', params });
   }
 
   /** Verifies a single email address (synchronous). POST /verifications/{email} */
   async verifyEmail(email: string): Promise<EmailValidationResult> {
-    try {
-      const res = await this.http.post<EmailValidationResult>(
-        `/verifications/${encodeURIComponent(email)}`,
-      );
-      return res.data ?? {};
-    } catch (err) {
-      throw toApiError(err);
-    }
+    return (
+      (await this.call<EmailValidationResult>({
+        method: 'POST',
+        url: `/verifications/${encodeURIComponent(email)}`,
+      })) ?? {}
+    );
   }
 
   /**
@@ -380,12 +373,8 @@ export class ElasticEmailClient {
    * template; any 2xx means the key is valid and the API is reachable.
    */
   async testConnection(): Promise<boolean> {
-    try {
-      await this.http.get('/templates', { params: { scopeType: 'Personal', limit: 1 } });
-      return true;
-    } catch (err) {
-      throw toApiError(err);
-    }
+    await this.call({ method: 'GET', url: '/templates', params: { limit: 1 } });
+    return true;
   }
 }
 

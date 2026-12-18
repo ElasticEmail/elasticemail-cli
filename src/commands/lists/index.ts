@@ -52,7 +52,7 @@ export default class Lists extends BaseCommand<typeof Lists> {
     this.log(`Contact lists (showing ${lists.length}, offset ${offset}):`);
     this.log('');
     for (const line of renderTable(lists, [
-      { header: 'Name', value: (l) => l.ListName },
+      { header: 'Name', value: (l) => l.Name },
       { header: 'Allow unsubscribe', value: (l) => l.AllowUnsubscribe },
       { header: 'Date added', value: (l) => l.DateAdded },
     ])) {

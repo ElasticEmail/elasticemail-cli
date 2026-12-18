@@ -34,13 +34,18 @@ export class InterruptedError extends Error {
 }
 
 export interface ErrorPayload {
-  error: { code: string; exitCode: number; message: string };
+  /**
+   * `apiCode` is the API v5 problem `code` (e.g. `validation_failed`), present
+   * only when the Elastic Email API returned one.
+   */
+  error: { code: string; exitCode: number; message: string; apiCode?: string };
 }
 
 interface OclifLikeError {
   message?: unknown;
   oclif?: { exit?: unknown };
   parse?: unknown;
+  apiCode?: unknown;
 }
 
 /**
@@ -87,11 +92,13 @@ export function toErrorPayload(
     typeof (err as OclifLikeError)?.message === 'string'
       ? ((err as OclifLikeError).message as string)
       : String(err);
+  const apiCode = (err as OclifLikeError)?.apiCode;
   return {
     error: {
       code: ERROR_CODE_NAMES[exitCode] ?? 'general',
       exitCode,
       message: redactSecrets(rawMessage, secrets),
+      ...(typeof apiCode === 'string' && apiCode ? { apiCode } : {}),
     },
   };
 }

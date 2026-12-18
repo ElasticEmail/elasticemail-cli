@@ -5,10 +5,10 @@ import type { DomainDetail } from '../src/api/types.js';
 describe('verifiedSenderDomains', () => {
   it('returns only domains with both SPF and DKIM verified', () => {
     const domains: DomainDetail[] = [
-      { Domain: 'ok.com', Spf: true, Dkim: true },
-      { Domain: 'no-dkim.com', Spf: true, Dkim: false },
-      { Domain: 'no-spf.com', Spf: false, Dkim: true },
-      { Domain: 'unknown.com' },
+      { Name: 'ok.com', Dns: { Spf: true, Dkim: true } },
+      { Name: 'no-dkim.com', Dns: { Spf: true, Dkim: false } },
+      { Name: 'no-spf.com', Dns: { Spf: false, Dkim: true } },
+      { Name: 'unknown.com' },
     ];
     expect(verifiedSenderDomains(domains)).toEqual(['ok.com']);
   });

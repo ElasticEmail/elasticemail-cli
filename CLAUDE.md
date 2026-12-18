@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-CLI for the Elastic Email REST API v4. TypeScript, pure ESM (`"type": "module"`),
+CLI for the Elastic Email REST API v5. TypeScript, pure ESM (`"type": "module"`),
 Node 20+, oclif v4, React + Ink 5 for interactive TUI, axios for HTTP, Vitest.
 End-user docs live in README.md; this file is for working on the code.
 
@@ -31,7 +31,12 @@ and unset `ELASTIC_EMAIL_API_KEY`, then assert on exit codes.
   (TTY && !json), `showBanner()`, `requireClient()` (key resolution + exit 2),
   and `fail(err)` (ApiError → exit 4, other → exit 1).
 - `src/api/client.ts` — one method per endpoint, axios instance with the
-  `X-ElasticEmail-ApiKey` header. Every method wraps errors in `toApiError`.
+  `X-Auth-Token` header. Every method goes through `call()`, which unwraps the
+  v5 envelope (`{ state, data, blockers, ... }` → `data`) and wraps errors in
+  `toApiError`. Errors are RFC 9457 problem+json: `toApiError` takes the
+  message from `detail` (then `title`) and keeps `code` on `ApiError`.
+  `ELASTIC_EMAIL_API_URL` (undocumented) overrides the base URL for tests
+  against a local mock server.
   `src/api/types.ts` holds request/response typings.
 - `src/config/api-key.ts` — key resolution priority: `--api-key` flag >
   `ELASTIC_EMAIL_API_KEY` env > config file. Keep this order; it's documented.
@@ -76,24 +81,28 @@ input, 4 API/network error, 5 confirmation required, 130 interrupted, 143 termin
   command that takes a positional value MUST declare it in `static args`,
   otherwise oclif glues the token into the command id
   (`auth set-key KEY` → "command auth:set-key:KEY not found").
-- **`GET /templates` requires `scopeType`** — omitting it returns HTTP 400 (not
-  401!). The client defaults it to `Personal`; `testConnection()` relies on this.
-  When adding endpoints, check the generated-client docs for required params:
-  https://github.com/ElasticEmail/elasticemail-javascript/tree/master/docs
+- **`GET /templates` lists both scopes when `scopeType` is omitted** (v4
+  required it). The client still defaults it to `Personal`, so `templates list`
+  behaves as before. When adding endpoints, check the v5 reference for
+  required params: https://docs.elasticemail.com/docs/api-reference/v5
 - **No backticks in comments in `bin/dev.js`** (or any file tsx parses early) —
   tsx's lexer mistakes them for template literals → "Parse error".
-- **API v4 JSON is PascalCase** (`Recipients`, `Content`, `Body`, `ListName`).
-  Send body parts as `{ ContentType: 'HTML' | 'PlainText', Charset, Content }`.
-  Array query params need `paramsSerializer: { indexes: null }` (see `addContacts`).
-- **The v4 API has no account endpoint** — `account info` calls the legacy
-  `GET /v3/account` (same `X-ElasticEmail-ApiKey` header works; the only v3
-  call in the CLI, see `getAccount()`). Sending stats are v4 `GET /statistics`,
-  exposed as `account stats`.
+- **API v5 JSON is PascalCase** (`Recipients`, `Content`, `Body`, `Name`); the
+  envelope and problem+json members are lower case. Send body parts as
+  `{ ContentType: 'Html' | 'PlainText', Charset, Content }` — but template
+  bodies keep upper-case `HTML`. Array query params need
+  `paramsSerializer: { indexes: null }` (see `listTemplates`). Date-time query
+  params are RFC 3339 UTC ending in `Z` (`toApiDateTime()` in `src/lib/dates.ts`).
+- **The v5 API has no account endpoint** — `account info` calls the legacy
+  `GET /v3/account` (base derived from the v5 base; v3 needs the
+  `X-ElasticEmail-ApiKey` header, which `getAccount()` sends instead of
+  `X-Auth-Token` for that call only; the only v3 call in the CLI). Sending
+  stats are v5 `GET /statistics`, exposed as `account stats`.
 - The `--json` / non-TTY contract: no banner, no Ink, no decorations — output
   must stay pipe- and CI-safe. `shouldShowBanner()` in `src/banner.ts` is the
   single guard; it's unit-tested.
 - **`--json` errors are built by us, not oclif.** `BaseCommand` overrides
-  `toErrorJson()` → `{ error: { code, exitCode, message } }` (see
+  `toErrorJson()` → `{ error: { code, exitCode, message, apiCode? } }` (see
   `src/lib/error-json.ts`) and `catch()`. The oclif defaults were broken twice:
   `toErrorJson` serialized the whole error, including the parser's argv/config
   (~190 KB, and it leaked the `--api-key` value on any flag typo), and `catch`
@@ -126,10 +135,14 @@ input, 4 API/network error, 5 confirmation required, 130 interrupted, 143 termin
 - **Destructive commands refuse rather than guess.** No TTY (CI, pipe, `--json`)
   and no `--yes` → exit 5, nothing happens. Adding a new destructive command
   means adding the guard; it is not automatic.
-- **No segment-contacts endpoint in v4.** `GET /segments/{name}/contacts` is a
-  404; segment membership is read via `GET /contacts?rule=<segment Rule>`
-  (see `segments contacts` and the TUI segment screen).
-- **Sending to a list = creating a campaign.** v4 has no "send to list"
+- **No segment-contacts endpoint in v5**, and `GET /contacts` has no `rule`
+  filter any more. `segments contacts` lists only the built-in "All Contacts"
+  segment (rule `All`) and exits 1 with the rule for any other; the TUI
+  segment screen shows the segment's details instead of its contacts.
+- **Suppression removal needs `humanApproved=true`.** `deleteSuppression()`
+  sends it only when the caller passes `{ humanApproved: true }`, which
+  `suppressions delete` does only after `confirmDestructive()`.
+- **Sending to a list = creating a campaign.** v5 has no "send to list"
   endpoint; `emails send --to-list` POSTs `/campaigns` with `Status: 'Active'`
   (starts sending immediately) and requires a saved template for content.
   Campaigns are a Marketing-plan feature — the TUI only offers "send to a

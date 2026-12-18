@@ -6,8 +6,8 @@ import type { DomainDetail } from '../api/types.js';
  */
 export function verifiedSenderDomains(domains: DomainDetail[]): string[] {
   return domains
-    .filter((d) => d.Spf === true && d.Dkim === true && typeof d.Domain === 'string')
-    .map((d) => d.Domain);
+    .filter((d) => d.Dns?.Spf === true && d.Dns?.Dkim === true && typeof d.Name === 'string')
+    .map((d) => d.Name);
 }
 
 /**

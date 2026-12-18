@@ -39,7 +39,7 @@ export default class TemplatesList extends BaseCommand<typeof TemplatesList> {
       exclusive: ['all'],
     }),
     all: Flags.boolean({
-      summary: 'Show every template type (including landing pages etc.).',
+      summary: 'Do not filter by template type (API v5 lists only sendable types).',
       default: false,
     }),
   };

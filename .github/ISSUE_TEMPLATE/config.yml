@@ -7,5 +7,5 @@ contact_links:
     url: https://github.com/ElasticEmail/elasticemail-examples
     about: Runnable examples for the Elastic Email API
   - name: API documentation
-    url: https://elasticemail.com/developers/api-documentation/rest-api
-    about: Reference for the Elastic Email REST API v4
+    url: https://docs.elasticemail.com/docs/api-reference/v5
+    about: Reference for the Elastic Email REST API v5

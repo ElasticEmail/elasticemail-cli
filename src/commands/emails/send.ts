@@ -5,7 +5,7 @@ import { loadConfig } from '../../config/config.js';
 import { parseRecipients, validateSendInput } from '../../lib/validate.js';
 import { withSpinner } from '../../ui/spinner.js';
 import { promptSendEmail } from '../../ui/SendEmailForm.js';
-import type { BodyPart, Campaign, EmailMessageData } from '../../api/types.js';
+import type { Campaign, EmailBodyPart, EmailMessageData } from '../../api/types.js';
 
 interface SendResult {
   dryRun: boolean;
@@ -148,7 +148,7 @@ export default class EmailsSend extends BaseCommand<typeof EmailsSend> {
         mode: 'transactional',
         to: [],
         subject: '',
-        request: { Recipients: { To: [] }, Content: { Body: [] } },
+        request: { Recipients: { To: [] }, Content: {} },
       };
     }
 
@@ -184,8 +184,8 @@ export default class EmailsSend extends BaseCommand<typeof EmailsSend> {
       const sendResult = this.interactive
         ? await withSpinner('Sending email…', send)
         : await send;
-      result.messageId = sendResult.MessageID;
-      result.transactionId = sendResult.TransactionID;
+      result.messageId = sendResult.MessageId;
+      result.transactionId = sendResult.TransactionId;
     } catch (err) {
       this.fail(err);
     }
@@ -241,9 +241,9 @@ export default class EmailsSend extends BaseCommand<typeof EmailsSend> {
     recipients: string[],
     input: { subject?: string; text?: string; html?: string; from?: string; template?: string },
   ): EmailMessageData {
-    const body: BodyPart[] = [];
+    const body: EmailBodyPart[] = [];
     if (input.html && input.html.trim().length > 0) {
-      body.push({ ContentType: 'HTML', Charset: 'utf-8', Content: input.html });
+      body.push({ ContentType: 'Html', Charset: 'utf-8', Content: input.html });
     }
     if (input.text && input.text.trim().length > 0) {
       body.push({ ContentType: 'PlainText', Charset: 'utf-8', Content: input.text });
@@ -251,7 +251,8 @@ export default class EmailsSend extends BaseCommand<typeof EmailsSend> {
     return {
       Recipients: { To: recipients },
       Content: {
-        ...(body.length > 0 ? { Body: body } : { Body: [] }),
+        // v5 takes a Body, a TemplateName, or both: leave Body out when empty.
+        ...(body.length > 0 ? { Body: body } : {}),
         From: input.from,
         ...(input.subject ? { Subject: input.subject } : {}),
         ...(input.template ? { TemplateName: input.template } : {}),

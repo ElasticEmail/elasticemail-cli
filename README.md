@@ -1,7 +1,7 @@
 <h1 align="center">
   <img src="./assets/elastic-email-cli.png" width="838" alt="Elastic Email CLI">
 </h1>
-<p align="center">A command-line interface for the <a href="https://elasticemail.com/developers/api-documentation/rest-api">Elastic Email API</a>: send transactional emails and campaigns, manage templates, contacts, lists and segments, track delivery — interactively or fully scripted.
+<p align="center">A command-line interface for the <a href="https://docs.elasticemail.com/docs/api-reference/v5">Elastic Email API</a>: send transactional emails and campaigns, manage templates, contacts, lists and segments, track delivery — interactively or fully scripted.
 
 <p align="center">
 <a href="https://github.com/ElasticEmail/elasticemail-cli/actions/workflows/ci.yml"><img src="https://github.com/ElasticEmail/elasticemail-cli/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -79,7 +79,7 @@ elastic-email
 ```
 
 - **↑/↓** move · **Enter** open/select · **←/→** pages · **Space** multi-select · **Esc** back · **q** quit.
-- Browse templates, lists (and their contacts), contacts, segments (and their contacts), delivery events, verification results, sender domains, statistics, and account info.
+- Browse templates, lists (and their contacts), contacts, segments (with their rules), delivery events, verification results, sender domains, statistics, and account info.
 - Guided send wizard: sender (with verified-domain hints), recipients - addresses, or multi-selected lists/segments on Marketing-plan accounts - content (text, HTML, or a saved template), review, send.
 - Verify an email address interactively; **forget me** (`f` in Account info) removes the local config after confirmation.
 - Prompts for an API key on first run.
@@ -151,7 +151,7 @@ elastic-email emails status <transactionid> --recipients
 
 ```bash
 elastic-email templates list            # sendable email templates
-elastic-email templates list --all      # every type (landing pages etc.)
+elastic-email templates list --all      # no type filter (API v5 lists only sendable types)
 elastic-email templates get <name>      # metadata (--body prints the full body)
 elastic-email templates create <name> --html-file <path>
                                         # create an HTML template ("-" reads stdin)
@@ -178,7 +178,8 @@ elastic-email lists delete <name>       # contacts are kept; asks for confirmati
 
 ```bash
 elastic-email segments list             # segments with their rules
-elastic-email segments contacts <name>  # contacts matching a segment
+elastic-email segments contacts "All Contacts"
+                                        # API v5 can list only this built-in segment
 ```
 
 ### Suppressions
@@ -195,7 +196,7 @@ elastic-email suppressions delete <email>
 
 ```bash
 elastic-email events list               # recent sends, opens, clicks, bounces...
-elastic-email events list --from 2026-06-01T00:00:00 --limit 50
+elastic-email events list --from 2026-06-01T00:00:00Z --limit 50
 elastic-email verify <email>            # deliverability check for one address
 elastic-email verifications list        # past verification results
 ```
@@ -285,6 +286,10 @@ exits with the same code:
   }
 }
 ```
+
+When the Elastic Email API returned an error code, it is added as `apiCode`
+(e.g. `"apiCode": "validation_failed"`, see the
+[API v5 error codes](https://docs.elasticemail.com/docs/api-reference/v5/errors)).
 
 `code` names are stable — branch on them rather than on `message`. A signal in
 `--json` mode also produces this body (`interrupted` / `terminated`), so stdout

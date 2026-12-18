@@ -36,14 +36,19 @@ export default class DomainsGet extends BaseCommand<typeof DomainsGet> {
       return domain;
     }
 
-    this.log(`Domain:   ${domain.Domain ?? this.args.domain}`);
-    this.log(`SPF:      ${mark(domain.Spf)}`);
-    this.log(`DKIM:     ${mark(domain.Dkim)}`);
-    this.log(`MX:       ${mark(domain.MX)}`);
-    this.log(`DMARC:    ${mark(domain.DMARC)}`);
-    if (domain.TrackingStatus) this.log(`Tracking: ${domain.TrackingStatus}`);
-    if (domain.VerificationStatus) this.log(`Status:   ${domain.VerificationStatus}`);
-    if (domain.DefaultDomain) this.log('This is the default sender domain.');
+    this.log(`Domain:   ${domain.Name ?? this.args.domain}`);
+    this.log(`SPF:      ${mark(domain.Dns?.Spf)}`);
+    this.log(`DKIM:     ${mark(domain.Dns?.Dkim)}`);
+    this.log(`MX:       ${mark(domain.Dns?.Mx)}`);
+    this.log(`DMARC:    ${mark(domain.Dns?.Dmarc)}`);
+    if (domain.Tracking?.Status) this.log(`Tracking: ${domain.Tracking.Status}`);
+    // v5 has no VerificationStatus; RequiresVerification is its closest field.
+    if (domain.RequiresVerification !== undefined) {
+      this.log(
+        `Status:   ${domain.RequiresVerification ? 'Requires verification' : 'Verified'}`,
+      );
+    }
+    if (domain.IsDefault) this.log('This is the default sender domain.');
 
     return domain;
   }

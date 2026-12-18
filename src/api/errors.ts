@@ -7,37 +7,61 @@ import { AxiosError } from 'axios';
 export class ApiError extends Error {
   readonly status?: number;
   readonly detail?: string;
+  /**
+   * Stable machine-readable reason from an API v5 problem+json body
+   * (e.g. `validation_failed`, `rate_limited`). Absent for network errors and
+   * for bodies without a code.
+   */
+  readonly code?: string;
 
-  constructor(message: string, status?: number, detail?: string) {
+  constructor(message: string, status?: number, detail?: string, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.detail = detail;
+    this.code = code;
   }
 }
 
 /**
- * Formats any error for display, appending the API's own error message when
- * available (e.g. `Elastic Email API returned HTTP 400. (Missing scopeType)`).
+ * Formats any error for display, appending the API's own error code and
+ * message when available, e.g.
+ * `Elastic Email API returned HTTP 400. (validation_failed: Subject is required.)`.
  */
 export function formatApiError(err: unknown): string {
   if (err instanceof ApiError) {
-    return err.detail ? `${err.message} (${err.detail})` : err.message;
+    const extra = [err.code, err.detail].filter(Boolean).join(': ');
+    return extra ? `${err.message} (${extra})` : err.message;
   }
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Best-effort extraction of a human message from an Elastic Email error body. */
-function extractApiMessage(data: unknown): string | undefined {
-  if (typeof data === 'string' && data.trim().length > 0) return data.trim();
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+/**
+ * Best-effort extraction of a human message and code from an error body.
+ * API v5 returns RFC 9457 problem+json: the message is `detail`, then
+ * `title`, and `code` is the stable reason. The older `Error` / `message`
+ * shapes (the v3 call behind `account info`, proxies) are still read.
+ */
+export function extractApiProblem(data: unknown): { message?: string; code?: string } {
+  if (typeof data === 'string') return { message: nonEmpty(data) };
   if (data && typeof data === 'object') {
     const obj = data as Record<string, unknown>;
-    const candidate = obj.Error ?? obj.error ?? obj.message ?? obj.Message;
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim();
-    }
+    return {
+      message:
+        nonEmpty(obj.detail) ??
+        nonEmpty(obj.title) ??
+        nonEmpty(obj.Error) ??
+        nonEmpty(obj.error) ??
+        nonEmpty(obj.message) ??
+        nonEmpty(obj.Message),
+      code: nonEmpty(obj.code),
+    };
   }
-  return undefined;
+  return {};
 }
 
 /**
@@ -50,17 +74,21 @@ export function toApiError(err: unknown): ApiError {
 
   if (err instanceof AxiosError) {
     const status = err.response?.status;
-    const apiMessage = extractApiMessage(err.response?.data);
+    const { message: apiMessage, code } = extractApiProblem(err.response?.data);
 
-    if (status === 401 || status === 403) {
+    // v5 also answers 403 for plan/sender limits (sender_not_verified,
+    // daily_send_limit_reached, ...): only a 401, or a 403 without a more
+    // specific code than `forbidden`, is a rejected key.
+    if (status === 401 || (status === 403 && (!code || code === 'forbidden'))) {
       return new ApiError(
         'Authentication failed — the API key was rejected (HTTP ' + status + ').',
         status,
         apiMessage,
+        code,
       );
     }
     if (status) {
-      return new ApiError(`Elastic Email API returned HTTP ${status}.`, status, apiMessage);
+      return new ApiError(`Elastic Email API returned HTTP ${status}.`, status, apiMessage, code);
     }
     // Network-level failure (DNS, timeout, connection refused, ...).
     return new ApiError(`Request to Elastic Email failed: ${err.code ?? err.message}`);

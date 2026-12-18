@@ -3,7 +3,7 @@ import { Args, Flags } from '@oclif/core';
 import { BaseCommand } from '../../lib/base-command.js';
 import { ExitCode } from '../../lib/exit-codes.js';
 import { withSpinner } from '../../ui/spinner.js';
-import type { BodyPart, TemplateDetail, TemplateScope } from '../../api/types.js';
+import type { TemplateBodyPart, TemplateDetail, TemplateScope } from '../../api/types.js';
 
 export default class TemplatesCreate extends BaseCommand<typeof TemplatesCreate> {
   static override summary = 'Create an HTML template.';
@@ -51,7 +51,7 @@ export default class TemplatesCreate extends BaseCommand<typeof TemplatesCreate>
       });
     }
 
-    const body: BodyPart[] = [{ ContentType: 'HTML', Charset: 'utf-8', Content: html }];
+    const body: TemplateBodyPart[] = [{ ContentType: 'HTML', Charset: 'utf-8', Content: html }];
     if (this.flags.text && this.flags.text.trim().length > 0) {
       body.push({ ContentType: 'PlainText', Charset: 'utf-8', Content: this.flags.text });
     }

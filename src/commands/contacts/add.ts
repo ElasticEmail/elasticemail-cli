@@ -66,7 +66,11 @@ export default class ContactsAdd extends BaseCommand<typeof ContactsAdd> {
 
     let contacts: Contact[];
     try {
-      const task = client.addContacts(payload, this.flags.list);
+      // v5 answers with one { Email, Outcome, Contact } per address; keep
+      // returning the stored contacts, as before.
+      const task = client
+        .addContacts(payload, this.flags.list)
+        .then((additions) => additions.flatMap((a) => (a.Contact ? [a.Contact] : [])));
       contacts = this.interactive ? await withSpinner('Adding contacts…', task) : await task;
     } catch (err) {
       this.fail(err);

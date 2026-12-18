@@ -5,6 +5,7 @@ import { paginationFlags, resolvePagination } from '../../lib/pagination.js';
 import { renderTable } from '../../lib/table.js';
 import { withSpinner } from '../../ui/spinner.js';
 import type { RecipientEvent } from '../../api/types.js';
+import { toApiDateTime } from '../../lib/dates.js';
 
 interface EventsListResult {
   limit: number;
@@ -18,18 +19,18 @@ export default class EventsList extends BaseCommand<typeof EventsList> {
 
   static override examples = [
     '<%= config.bin %> events list',
-    '<%= config.bin %> events list --from 2026-06-01T00:00:00 --limit 50',
+    '<%= config.bin %> events list --from 2026-06-01T00:00:00Z --limit 50',
     '<%= config.bin %> events list --order-by DateAscending --json',
   ];
 
   static override flags = {
     ...paginationFlags,
     from: Flags.string({
-      summary: 'Start date (YYYY-MM-DDTHH:mm:ss).',
+      summary: 'Start date, UTC (YYYY-MM-DDTHH:mm:ssZ).',
       helpValue: '<date>',
     }),
     to: Flags.string({
-      summary: 'End date (YYYY-MM-DDTHH:mm:ss).',
+      summary: 'End date, UTC (YYYY-MM-DDTHH:mm:ssZ).',
       helpValue: '<date>',
     }),
     'order-by': Flags.string({
@@ -52,8 +53,8 @@ export default class EventsList extends BaseCommand<typeof EventsList> {
       const task = client.listEvents({
         limit,
         offset,
-        from: this.flags.from,
-        to: this.flags.to,
+        from: this.flags.from ? toApiDateTime(this.flags.from) : undefined,
+        to: this.flags.to ? toApiDateTime(this.flags.to) : undefined,
         orderBy: this.flags['order-by'] as 'DateDescending' | 'DateAscending',
       });
       events = this.interactive ? await withSpinner('Loading events…', task) : await task;
@@ -75,8 +76,8 @@ export default class EventsList extends BaseCommand<typeof EventsList> {
     this.log(`Events (showing ${events.length}, offset ${offset}):`);
     this.log('');
     for (const line of renderTable(events, [
-      { header: 'Date', value: (e) => e.EventDate },
-      { header: 'Type', value: (e) => e.EventType },
+      { header: 'Date', value: (e) => e.Date },
+      { header: 'Type', value: (e) => e.Type },
       { header: 'To', value: (e) => e.To },
       { header: 'Subject', value: (e) => e.Subject, maxWidth: 40 },
     ])) {

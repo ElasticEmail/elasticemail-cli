@@ -41,7 +41,10 @@ export default class SuppressionsDelete extends BaseCommand<typeof SuppressionsD
     }
 
     try {
-      const task = client.deleteSuppression(this.args.email);
+      // humanApproved=true is sent only here, after confirmDestructive() above
+      // returned true: the user answered "yes" at the prompt or passed --yes.
+      // Without a TTY and without --yes the command already exited 5.
+      const task = client.deleteSuppression(this.args.email, { humanApproved: true });
       if (this.interactive) {
         await withSpinner('Removing suppression…', task);
       } else {

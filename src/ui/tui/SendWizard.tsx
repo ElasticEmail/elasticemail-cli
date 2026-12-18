@@ -92,7 +92,7 @@ export function SendWizard({
   useEffect(() => {
     let cancelled = false;
     client
-      .listDomains()
+      .listDomains({ limit: 1000 })
       .then((domains) => {
         if (cancelled) return;
         setHint(senderHint(accountEmail, verifiedSenderDomains(domains)));
@@ -200,7 +200,7 @@ export function SendWizard({
       const { valid } = parseRecipients([state.to]);
       const body = [];
       if (state.contentMode === 'html' && state.html) {
-        body.push({ ContentType: 'HTML' as const, Charset: 'utf-8', Content: state.html });
+        body.push({ ContentType: 'Html' as const, Charset: 'utf-8', Content: state.html });
       }
       if (state.contentMode === 'text' && state.text) {
         body.push({ ContentType: 'PlainText' as const, Charset: 'utf-8', Content: state.text });
@@ -208,14 +208,15 @@ export function SendWizard({
       const result = await client.sendTransactional({
         Recipients: { To: valid },
         Content: {
-          Body: body,
+          // v5 takes a Body, a TemplateName, or both: leave Body out when empty.
+          ...(body.length > 0 ? { Body: body } : {}),
           From: state.from,
           ...(state.subject ? { Subject: state.subject } : {}),
           ...(state.template ? { TemplateName: state.template } : {}),
         },
       });
       const lines = [`✓ Email sent to ${valid.join(', ')}.`];
-      if (result.TransactionID) lines.push(`TransactionID: ${result.TransactionID}`);
+      if (result.TransactionId) lines.push(`TransactionID: ${result.TransactionId}`);
       onDone(lines);
     } catch (err) {
       setError(formatApiError(err));
@@ -352,23 +353,23 @@ export function SendWizard({
         key="pick-lists"
         title={`Send a campaign — pick lists (${selectedLists.size} selected)`}
         columns={[
-          { header: 'Name', value: (l) => l.ListName },
+          { header: 'Name', value: (l) => l.Name },
           { header: 'Date added', value: (l) => l.DateAdded },
         ]}
         fetchPage={(limit, offset) => client.listLists({ limit, offset })}
         multiSelect={{
-          keyOf: (l) => l.ListName,
+          keyOf: (l) => l.Name,
           selected: selectedLists,
           onToggle: (l) =>
             setSelectedLists((prev) => {
               const next = new Set(prev);
-              if (next.has(l.ListName)) next.delete(l.ListName);
-              else next.add(l.ListName);
+              if (next.has(l.Name)) next.delete(l.Name);
+              else next.add(l.Name);
               return next;
             }),
           onConfirm: (fallback) => {
             const names = new Set(selectedLists);
-            if (fallback) names.add(fallback.ListName);
+            if (fallback) names.add(fallback.Name);
             confirmCampaignTargets('lists', [...names]);
           },
         }}

@@ -27,7 +27,6 @@ type Screen =
   | { kind: 'list-contacts'; list: string }
   | { kind: 'contacts' }
   | { kind: 'segments' }
-  | { kind: 'segment-contacts'; name: string; rule?: string }
   | { kind: 'domains' }
   | { kind: 'events' }
   | { kind: 'verifications' }
@@ -119,12 +118,12 @@ function App({ client, accountEmail, allowListSend }: AppProps) {
           key={screenKey}
           title="Contact lists"
           columns={[
-            { header: 'Name', value: (l) => l.ListName },
+            { header: 'Name', value: (l) => l.Name },
             { header: 'Allow unsubscribe', value: (l) => l.AllowUnsubscribe },
             { header: 'Date added', value: (l) => l.DateAdded },
           ]}
           fetchPage={(limit, offset) => client.listLists({ limit, offset })}
-          onSelect={(l) => push({ kind: 'list-contacts', list: l.ListName })}
+          onSelect={(l) => push({ kind: 'list-contacts', list: l.Name })}
           onBack={pop}
           selectHint="show contacts"
         />
@@ -176,28 +175,10 @@ function App({ client, accountEmail, allowListSend }: AppProps) {
             { header: 'Rule', value: (s) => s.Rule, maxWidth: 50 },
           ]}
           fetchPage={(limit, offset) => client.listSegments({ limit, offset })}
-          onSelect={(s) => push({ kind: 'segment-contacts', name: s.Name, rule: s.Rule })}
-          onBack={pop}
-          selectHint="show contacts"
-        />
-      );
-
-    case 'segment-contacts':
-      return (
-        <Browser<Contact>
-          key={screenKey}
-          title={`Contacts in segment "${top.name}"`}
-          columns={[
-            { header: 'Email', value: (c) => c.Email },
-            { header: 'Status', value: (c) => c.Status },
-            { header: 'Date added', value: (c) => c.DateAdded },
-          ]}
-          fetchPage={(limit, offset) =>
-            // A segment's contacts = /contacts filtered by the segment rule.
-            client.listContacts({ limit, offset, rule: top.rule || undefined })
-          }
-          onSelect={(c) =>
-            push({ kind: 'detail', title: `Contact: ${c.Email}`, data: c as Record<string, unknown> })
+          // API v5 cannot list a segment's contacts (/contacts has no rule
+          // filter), so a segment opens its details: name and rule.
+          onSelect={(s) =>
+            push({ kind: 'detail', title: `Segment: ${s.Name}`, data: s as Record<string, unknown> })
           }
           onBack={pop}
         />
@@ -209,16 +190,29 @@ function App({ client, accountEmail, allowListSend }: AppProps) {
           key={screenKey}
           title="Sender domains"
           columns={[
-            { header: 'Domain', value: (d) => d.Domain },
-            { header: 'SPF', value: (d) => (d.Spf === true ? '✓' : '✗') },
-            { header: 'DKIM', value: (d) => (d.Dkim === true ? '✓' : '✗') },
+            { header: 'Domain', value: (d) => d.Name },
+            { header: 'SPF', value: (d) => (d.Dns?.Spf === true ? '✓' : '✗') },
+            { header: 'DKIM', value: (d) => (d.Dns?.Dkim === true ? '✓' : '✗') },
           ]}
-          fetchPage={async (limit, offset) => {
-            const all = await client.listDomains();
-            return all.slice(offset, offset + limit);
-          }}
+          fetchPage={(limit, offset) => client.listDomains({ limit, offset })}
           onSelect={(d) =>
-            push({ kind: 'detail', title: `Domain: ${d.Domain}`, data: d as Record<string, unknown> })
+            push({
+              kind: 'detail',
+              title: `Domain: ${d.Name}`,
+              // Detail shows scalars only; lift v5's nested Dns/Tracking up.
+              data: {
+                Name: d.Name,
+                IsDefault: d.IsDefault,
+                RequiresVerification: d.RequiresVerification,
+                HasEverBeenVerified: d.HasEverBeenVerified,
+                Spf: d.Dns?.Spf,
+                Dkim: d.Dns?.Dkim,
+                Mx: d.Dns?.Mx,
+                Dmarc: d.Dns?.Dmarc,
+                TrackingType: d.Tracking?.Type,
+                TrackingStatus: d.Tracking?.Status,
+              },
+            })
           }
           onBack={pop}
         />
@@ -230,8 +224,8 @@ function App({ client, accountEmail, allowListSend }: AppProps) {
           key={screenKey}
           title="Delivery events"
           columns={[
-            { header: 'Date', value: (e) => e.EventDate },
-            { header: 'Type', value: (e) => e.EventType },
+            { header: 'Date', value: (e) => e.Date },
+            { header: 'Type', value: (e) => e.Type },
             { header: 'To', value: (e) => e.To },
             { header: 'Subject', value: (e) => e.Subject, maxWidth: 36 },
           ]}
@@ -241,7 +235,7 @@ function App({ client, accountEmail, allowListSend }: AppProps) {
           onSelect={(e) =>
             push({
               kind: 'detail',
-              title: `Event: ${e.EventType ?? ''} → ${e.To ?? ''}`,
+              title: `Event: ${e.Type ?? ''} → ${e.To ?? ''}`,
               data: e as Record<string, unknown>,
             })
           }

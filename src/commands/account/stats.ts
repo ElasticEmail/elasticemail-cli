@@ -2,16 +2,12 @@ import { Flags } from '@oclif/core';
 import { BaseCommand } from '../../lib/base-command.js';
 import { withSpinner } from '../../ui/spinner.js';
 import type { AccountStatistics } from '../../api/types.js';
+import { formatApiDate, toApiDateTime } from '../../lib/dates.js';
 
 interface AccountStatsResult {
   from: string;
   to: string;
   statistics: AccountStatistics;
-}
-
-/** Formats a Date as `YYYY-MM-DDTHH:mm:ss` (Elastic Email's expected form). */
-function formatApiDate(date: Date): string {
-  return date.toISOString().replace(/\.\d{3}Z$/, '');
 }
 
 export default class AccountStats extends BaseCommand<typeof AccountStats> {
@@ -22,7 +18,7 @@ export default class AccountStats extends BaseCommand<typeof AccountStats> {
   static override examples = [
     '<%= config.bin %> account stats',
     '<%= config.bin %> account stats --days 7',
-    '<%= config.bin %> account stats --from-date 2026-01-01T00:00:00 --json',
+    '<%= config.bin %> account stats --from-date 2026-01-01T00:00:00Z --json',
   ];
 
   static override flags = {
@@ -32,21 +28,23 @@ export default class AccountStats extends BaseCommand<typeof AccountStats> {
       min: 1,
     }),
     'from-date': Flags.string({
-      summary: 'Start date (YYYY-MM-DDTHH:mm:ss). Overrides --days.',
+      summary: 'Start date, UTC (YYYY-MM-DDTHH:mm:ssZ). Overrides --days.',
       helpValue: '<date>',
     }),
     'to-date': Flags.string({
-      summary: 'End date (YYYY-MM-DDTHH:mm:ss). Defaults to now.',
+      summary: 'End date, UTC (YYYY-MM-DDTHH:mm:ssZ). Defaults to now.',
       helpValue: '<date>',
     }),
   };
 
   async run(): Promise<AccountStatsResult> {
     const now = new Date();
-    const from =
-      this.flags['from-date'] ??
-      formatApiDate(new Date(now.getTime() - this.flags.days * 24 * 60 * 60 * 1000));
-    const to = this.flags['to-date'] ?? formatApiDate(now);
+    const fromFlag = this.flags['from-date'];
+    const toFlag = this.flags['to-date'];
+    const from = fromFlag
+      ? toApiDateTime(fromFlag)
+      : formatApiDate(new Date(now.getTime() - this.flags.days * 24 * 60 * 60 * 1000));
+    const to = toFlag ? toApiDateTime(toFlag) : formatApiDate(now);
 
     const { client } = this.requireClient();
 
